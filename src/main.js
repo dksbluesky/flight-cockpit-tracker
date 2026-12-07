@@ -38,12 +38,15 @@ let arrivalAirport = '';
 let selectedRunway = null;
 let routeRequestId = 0;
 let routeApplying = false;
+let panelRouteRequestId = 0;
+let selectedRoute = null;
 let mapView = null;
 const app = document.querySelector('#app');
 let infoPanelOpen = true;
 
 const value = (input, suffix = '') => Number.isFinite(input) ? `${Math.round(input).toLocaleString('en-US')}${suffix}` : strings[language].unavailable;
 const classificationLabel = (item) => item.classification === 'possible-military' ? strings[language].military : item.classification === 'civilian' ? strings[language].civilian : strings[language].unknown;
+const escapeHtml = (input) => String(input).replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
 
 function renderShell() {
   const t = strings[language];
@@ -135,9 +138,25 @@ function renderAircraft() {
 function selectAircraft(item) {
   const sameAircraft = selected?.id === item.id;
   selected = aircraft.find((current) => current.id === item.id) || item;
+  if (!sameAircraft) selectedRoute = null;
   infoPanelOpen = sameAircraft ? !infoPanelOpen : true;
   map.setSelected(selected.id);
   renderPanel();
+  if (!sameAircraft && activeProviderName === 'live' && selected.callsign) refreshPanelRoute(selected.id, selected.callsign);
+}
+
+async function refreshPanelRoute(aircraftId, callsign) {
+  const requestId = ++panelRouteRequestId;
+  try {
+    const url = new URL(routeApiUrl);
+    url.searchParams.set('callsign', callsign);
+    const response = await fetch(url, { headers: { Accept: 'application/json' }, cache: 'no-store' });
+    if (!response.ok) return;
+    const route = await response.json();
+    if (requestId !== panelRouteRequestId || selected?.id !== aircraftId) return;
+    selectedRoute = route;
+    renderPanel();
+  } catch { /* Route details remain unavailable if lookup fails. */ }
 }
 
 function renderPanel() {
@@ -145,10 +164,12 @@ function renderPanel() {
   document.querySelector('.workspace')?.classList.toggle('panel-retracted', !infoPanelOpen);
   if (!selected) { panel.innerHTML = `<h2>${t.map}</h2><p>${t.select}</p><p class="notice">${t.heuristic}</p><p class="notice">${t.disclaimer}</p>`; return; }
   const age = dataAgeSeconds(selected); const stale = isStale(selected);
+  const routeOrigin = selectedRoute?.origin;
+  const origin = routeOrigin?.icao ? `${routeOrigin.icao}${routeOrigin.country ? ` · ${routeOrigin.country}` : ''}` : selected.originCountry;
   const details = [
     [t.callsign, selected.callsign], [t.registration, selected.registration], [t.type, selected.aircraftType], [t.altitude, value(selected.altitudeM * 3.28084, ' ft')],
     [t.speed, value(selected.groundSpeedMps * 1.94384, ' kt')], [t.track, value(selected.track, '°')], [t.vertical, value(selected.verticalRateMps * 196.85, ' ft/min')],
-    [t.country, selected.originCountry], [t.classification, classificationLabel(selected)], [t.age, value(age, ' s')], [t.source, selected.source]
+    [t.country, origin ? escapeHtml(origin) : null], [t.classification, classificationLabel(selected)], [t.age, value(age, ' s')], [t.source, selected.source]
   ];
   panel.innerHTML = `<h2>${selected.callsign || selected.id}</h2><div class="detail-grid">${details.map(([label, content]) => `<div class="detail"><small>${label}</small><strong>${content ?? t.unavailable}</strong></div>`).join('')}</div>
     ${stale ? `<p class="notice warning">${t.stale}</p>` : ''}<button id="enter-cockpit" class="action" ${stale || !Number.isFinite(selected.track) || !Number.isFinite(selected.altitudeM) ? 'disabled' : ''}>${t.cockpit}</button><p class="notice">${t.heuristic}</p><p class="notice">${t.disclaimer}</p>`;
