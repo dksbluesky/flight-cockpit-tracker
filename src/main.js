@@ -36,7 +36,6 @@ let metarWind = null;
 let metarRequestId = 0;
 let arrivalAirport = '';
 let selectedRunway = null;
-let runwayEstimated = false;
 let routeRequestId = 0;
 let routeApplying = false;
 let mapView = null;
@@ -82,9 +81,7 @@ function renderShell() {
     const choices = runwayEnds.filter((runway) => runway.airport === arrivalAirport);
     runwaySelect.innerHTML = `<option value="">${t.unavailable}</option>` + choices.map((runway) => `<option value="${runway.runway}">${runway.runway}</option>`).join('');
     selectedRunway = choices.find((runway) => runway.runway === preferredRunway) || suggestedRunway(selected, arrivalAirport, runwayEnds);
-    runwayEstimated = Boolean(selectedRunway && selectedRunway.runway !== preferredRunway);
     runwaySelect.value = selectedRunway?.runway || '';
-    document.querySelector('label[for="arrival-runway"]').textContent = runwayEstimated ? t.estimatedRunway : t.ilsRunway;
     if (arrivalAirport !== previousAirport) { metarWind = null; refreshMetar(arrivalAirport); }
     if (cockpitRenderer && selected) renderCockpitHud(selected);
   };
@@ -93,8 +90,6 @@ function renderShell() {
   runwaySelect.addEventListener('change', () => {
     ++routeRequestId;
     selectedRunway = runwayEnds.find((runway) => runway.airport === arrivalAirport && runway.runway === runwaySelect.value) || null;
-    runwayEstimated = false;
-    document.querySelector('label[for="arrival-runway"]').textContent = t.ilsRunway;
     if (cockpitRenderer && selected) renderCockpitHud(selected);
   });
   document.querySelector('#enable-tilt').addEventListener('click', toggleDeviceTilt);
@@ -291,10 +286,8 @@ function updateCockpit() {
   if (!cockpitRenderer || !selected) return;
   if (!selectedRunway && arrivalAirport) {
     selectedRunway = suggestedRunway(selected, arrivalAirport, runwayEnds);
-    runwayEstimated = Boolean(selectedRunway);
     const runwaySelect = document.querySelector('#arrival-runway');
     if (runwaySelect) runwaySelect.value = selectedRunway?.runway || '';
-    document.querySelector('label[for="arrival-runway"]').textContent = runwayEstimated ? strings[language].estimatedRunway : strings[language].ilsRunway;
   }
   cockpitRenderer.update(selected);
   renderCockpitHud(selected);
