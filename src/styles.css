@@ -73,6 +73,9 @@ button, select, input { font: inherit; }
   .tilt-controls { top: max(98px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right)); }.tilt-controls button { padding: 6px 8px; font-size: 11px; }
   .arrival-controls { top: max(98px, env(safe-area-inset-top)); left: max(10px, env(safe-area-inset-left)); gap: 3px; font-size: 10px; }.arrival-controls select { max-width: 72px; padding: 5px 3px; }
 }
+@media (max-width: 460px) {
+  .tilt-controls { top: max(140px, env(safe-area-inset-top)); }
+}
 /* Reference-inspired collimated HUD */
 .hud-svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; color: #16ffb0; filter: drop-shadow(0 0 3px rgba(0,255,171,.8)); }
 .hud-glow { fill: none; stroke: currentColor; stroke-width: 2.2; vector-effect: non-scaling-stroke; }
