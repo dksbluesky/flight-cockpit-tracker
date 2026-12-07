@@ -91,6 +91,7 @@ function renderShell() {
   updateRunwayChoices(selectedRunway?.runway);
   arrivalSelect.addEventListener('change', () => { if (!routeApplying) ++routeRequestId; updateRunwayChoices(); });
   runwaySelect.addEventListener('change', () => {
+    ++routeRequestId;
     selectedRunway = runwayEnds.find((runway) => runway.airport === arrivalAirport && runway.runway === runwaySelect.value) || null;
     runwayEstimated = false;
     document.querySelector('label[for="arrival-runway"]').textContent = t.ilsRunway;
