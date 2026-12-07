@@ -16,6 +16,7 @@ const metarFreshForMs = 300000;
 const staleForMs = 300000;
 const caches = new Map();
 const metarCaches = new Map();
+const routeCaches = new Map();
 const inFlight = new Map();
 let rateLimitedUntil = 0;
 let rateLimitBackoffMs = 60000;
@@ -45,6 +46,20 @@ async function metarResponse(icao) {
   const result = { body: await upstream.text(), contentType: upstream.headers.get('content-type') || 'application/json', savedAt: Date.now() };
   metarCaches.set(icao, result);
   return { ...result, cacheState: 'live' };
+}
+
+async function routeResponse(callsign) {
+  const cached = routeCaches.get(callsign);
+  if (cached && Date.now() - cached.savedAt < 6 * 60 * 60 * 1000) return cached.body;
+  const upstream = await fetch(`https://api.adsbdb.com/v0/callsign/${callsign}`, {
+    headers: { Accept: 'application/json', 'User-Agent': 'flight-cockpit-tracker/0.2 (+https://github.com/dksbluesky/flight-cockpit-tracker)' }
+  });
+  if (!upstream.ok) throw new Error(`ADSBdb returned ${upstream.status}`);
+  const route = (await upstream.json())?.response?.flightroute;
+  const destination = route?.destination?.icao_code;
+  const body = JSON.stringify({ destination: /^[A-Z]{4}$/.test(destination) ? destination : null });
+  routeCaches.set(callsign, { body, savedAt: Date.now() });
+  return body;
 }
 
 async function aircraftResponse(latitude, longitude, distanceNm) {
@@ -124,6 +139,22 @@ const server = http.createServer(async (request, response) => {
       const result = await metarResponse(icao);
       response.writeHead(200, { 'content-type': result.contentType, 'x-metar-cache': result.cacheState });
       return response.end(result.body);
+    } catch (error) {
+      response.writeHead(502, { 'content-type': 'application/json' });
+      return response.end(JSON.stringify({ error: error.message }));
+    }
+  }
+  if (request.method === 'GET' && pathname === '/api/route') {
+    if (origin && !allowedOrigins.has(origin)) { response.writeHead(403); return response.end('Origin not allowed'); }
+    const callsign = (requestUrl.searchParams.get('callsign') || '').trim().toUpperCase();
+    if (!/^[A-Z0-9]{3,10}$/.test(callsign)) {
+      response.writeHead(400, { 'content-type': 'application/json' });
+      return response.end(JSON.stringify({ error: 'Invalid callsign' }));
+    }
+    try {
+      const body = await routeResponse(callsign);
+      response.writeHead(200, { 'content-type': 'application/json' });
+      return response.end(body);
     } catch (error) {
       response.writeHead(502, { 'content-type': 'application/json' });
       return response.end(JSON.stringify({ error: error.message }));
