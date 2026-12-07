@@ -40,6 +40,8 @@ HUD wind uses the selected arrival airport's METAR from the official AviationWea
 
 When opening a live flight, the proxy looks up its callsign in ADSBdb's public flight route API and sets the destination airport if it is in the runway dataset. Flight route records can be missing or outdated, so the arrival remains manually selectable. ADS-B does not report the assigned landing runway. Near the destination (within 60 NM), the cockpit suggests the runway end whose threshold is closest to the aircraft; this is an estimate and can be changed manually. Until an airport or runway can be determined, the controls show "Unavailable" instead of an unrelated default.
 
+The aircraft details panel also uses the route lookup to show the flight's departure airport ICAO code and country in "Origin / country". Live adsb.fi position data does not include this route information; the panel shows "Unavailable" when the callsign has no matching route.
+
 Below 2,000 ft and within 10 NM of the threshold, the cockpit can show simulated localizer and 3-degree glideslope cues for a selected airport/runway. Needle position uses ADS-B coordinates and altitude relative to the runway threshold, with device tilt acting as a simulated control input. Runway threshold coordinates and true headings come from the public OurAirports dataset; this is a simplified visual aid, not certified ILS guidance, and ADS-B/airport data may be incomplete or stale.
 
 Official references: [AviationWeather.gov Data API](https://aviationweather.gov/data/api/), [OurAirports public data](https://ourairports.com/data/).
