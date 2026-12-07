@@ -7,12 +7,14 @@ import { createCockpitRenderer } from './renderers/cockpit.js';
 import { dataAgeSeconds, isStale } from './domain/aircraft.js';
 import { ilsDeviation } from './domain/ils.js';
 import { runwayEnds, runwayAirports } from './data/runways.js';
+import { suggestedRunway } from './domain/arrival.js';
 
 const providerName = import.meta.env.VITE_AIRCRAFT_PROVIDER === 'mock' ? 'mock' : 'live';
 const mockProvider = createMockProvider();
 const defaultLiveApiUrl = import.meta.env.PROD ? 'https://flight-cockpit-proxy.onrender.com/api/aircraft' : 'http://127.0.0.1:8787/api/aircraft';
 const liveProvider = createLiveProvider(import.meta.env.VITE_LIVE_API_URL || defaultLiveApiUrl);
 const metarApiUrl = import.meta.env.VITE_METAR_API_URL || (import.meta.env.PROD ? 'https://flight-cockpit-proxy.onrender.com/api/metar' : 'http://127.0.0.1:8787/api/metar');
+const routeApiUrl = import.meta.env.VITE_ROUTE_API_URL || (import.meta.env.PROD ? 'https://flight-cockpit-proxy.onrender.com/api/route' : 'http://127.0.0.1:8787/api/route');
 const locations = [
   ['taiwan', 'Taiwan · 台灣', 23.7, 121],
   ['vhhh', 'VHHH · 香港 Hong Kong', 22.308, 113.9185],
@@ -32,8 +34,11 @@ let deviceTilt = { pitch: 0, roll: 0 };
 let searchLocation = { key: 'taiwan', latitude: 23.7, longitude: 121, distanceNm: 250 };
 let metarWind = null;
 let metarRequestId = 0;
-let arrivalAirport = 'RCTP';
-let selectedRunway = runwayEnds.find((runway) => runway.airport === arrivalAirport && runway.runway === '05L');
+let arrivalAirport = '';
+let selectedRunway = null;
+let runwayEstimated = false;
+let routeRequestId = 0;
+let routeApplying = false;
 let mapView = null;
 const app = document.querySelector('#app');
 let infoPanelOpen = true;
@@ -57,7 +62,7 @@ function renderShell() {
         <button type="submit">${t.load}</button>
       </form></div><aside id="panel" class="panel"></aside></section>
     </main>
-    <section id="cockpit" class="cockpit hidden" aria-label="${t.simulated}"><h1 class="cockpit-title">${t.simulated}</h1><div id="cockpit-scene"></div><div id="hud" class="hud"></div><div class="arrival-controls"><label for="arrival-airport">${t.arrival}</label><select id="arrival-airport">${runwayAirports.map((airport) => `<option value="${airport}" ${airport === arrivalAirport ? 'selected' : ''}>${airport}</option>`).join('')}</select><label for="arrival-runway">${t.ilsRunway}</label><select id="arrival-runway"></select></div><div class="tilt-controls"><button id="enable-tilt" type="button">${t.enableTilt}</button><button id="center-view" type="button" hidden>${t.centerView}</button><span id="tilt-status" aria-live="polite"></span></div><button id="return" class="action return">← ${t.return}</button></section>`;
+    <section id="cockpit" class="cockpit hidden" aria-label="${t.simulated}"><h1 class="cockpit-title">${t.simulated}</h1><div id="cockpit-scene"></div><div id="hud" class="hud"></div><div class="arrival-controls"><label for="arrival-airport">${t.arrival}</label><select id="arrival-airport"><option value="">${t.unavailable}</option>${runwayAirports.map((airport) => `<option value="${airport}" ${airport === arrivalAirport ? 'selected' : ''}>${airport}</option>`).join('')}</select><label for="arrival-runway">${t.ilsRunway}</label><select id="arrival-runway"></select></div><div class="tilt-controls"><button id="enable-tilt" type="button">${t.enableTilt}</button><button id="center-view" type="button" hidden>${t.centerView}</button><span id="tilt-status" aria-live="polite"></span></div><button id="return" class="action return">← ${t.return}</button></section>`;
   document.querySelector('#language').value = language;
   document.querySelector('#language').addEventListener('change', (event) => { language = event.target.value; localStorage.setItem('fct-language', language); closeCockpit(); mapView = map.getView(); map.destroy(); renderShell(); initialize(); });
   document.querySelectorAll('[data-filter]').forEach((button) => { button.classList.toggle('active', button.dataset.filter === filter); button.addEventListener('click', () => { filter = button.dataset.filter; renderAircraft(); }); });
@@ -75,16 +80,20 @@ function renderShell() {
     const previousAirport = arrivalAirport;
     arrivalAirport = arrivalSelect.value;
     const choices = runwayEnds.filter((runway) => runway.airport === arrivalAirport);
-    runwaySelect.innerHTML = choices.map((runway) => `<option value="${runway.runway}">${runway.runway}</option>`).join('');
-    selectedRunway = choices.find((runway) => runway.runway === preferredRunway) || choices[0] || null;
-    if (selectedRunway) runwaySelect.value = selectedRunway.runway;
+    runwaySelect.innerHTML = `<option value="">${t.unavailable}</option>` + choices.map((runway) => `<option value="${runway.runway}">${runway.runway}</option>`).join('');
+    selectedRunway = choices.find((runway) => runway.runway === preferredRunway) || suggestedRunway(selected, arrivalAirport, runwayEnds);
+    runwayEstimated = Boolean(selectedRunway && selectedRunway.runway !== preferredRunway);
+    runwaySelect.value = selectedRunway?.runway || '';
+    document.querySelector('label[for="arrival-runway"]').textContent = runwayEstimated ? t.estimatedRunway : t.ilsRunway;
     if (arrivalAirport !== previousAirport) { metarWind = null; refreshMetar(arrivalAirport); }
     if (cockpitRenderer && selected) renderCockpitHud(selected);
   };
   updateRunwayChoices(selectedRunway?.runway);
-  arrivalSelect.addEventListener('change', () => updateRunwayChoices());
+  arrivalSelect.addEventListener('change', () => { if (!routeApplying) ++routeRequestId; updateRunwayChoices(); });
   runwaySelect.addEventListener('change', () => {
     selectedRunway = runwayEnds.find((runway) => runway.airport === arrivalAirport && runway.runway === runwaySelect.value) || null;
+    runwayEstimated = false;
+    document.querySelector('label[for="arrival-runway"]').textContent = t.ilsRunway;
     if (cockpitRenderer && selected) renderCockpitHud(selected);
   });
   document.querySelector('#enable-tilt').addEventListener('click', toggleDeviceTilt);
@@ -152,6 +161,12 @@ function renderPanel() {
 
 function openCockpit() {
   if (!selected || isStale(selected)) return;
+  const requestId = ++routeRequestId;
+  selectedRunway = null;
+  routeApplying = true;
+  document.querySelector('#arrival-airport').value = '';
+  document.querySelector('#arrival-airport').dispatchEvent(new Event('change'));
+  routeApplying = false;
   document.querySelector('#cockpit').classList.remove('hidden');
   map.pause();
   cockpitRenderer = createCockpitRenderer(document.querySelector('#cockpit-scene'), renderCockpitHud);
@@ -163,8 +178,25 @@ function openCockpit() {
     document.querySelector('#tilt-status').textContent = strings[language].tiltHint;
   }
   updateCockpit();
+  if (activeProviderName === 'live' && selected.callsign) refreshRoute(selected.id, selected.callsign, requestId);
+}
+async function refreshRoute(aircraftId, callsign, requestId) {
+  try {
+    const url = new URL(routeApiUrl);
+    url.searchParams.set('callsign', callsign);
+    const response = await fetch(url, { headers: { Accept: 'application/json' }, cache: 'no-store' });
+    if (!response.ok) return;
+    const { destination } = await response.json();
+    if (requestId !== routeRequestId || selected?.id !== aircraftId || !runwayAirports.includes(destination)) return;
+    routeApplying = true;
+    const airportSelect = document.querySelector('#arrival-airport');
+    airportSelect.value = destination;
+    airportSelect.dispatchEvent(new Event('change'));
+    routeApplying = false;
+  } catch { /* Route lookup is optional; the arrival can still be chosen manually. */ }
 }
 function closeCockpit() {
+  ++routeRequestId;
   const cockpit = document.querySelector('#cockpit');
   const wasOpen = cockpit && !cockpit.classList.contains('hidden');
   cockpit?.classList.add('hidden'); stopTiltListening(); cockpitRenderer?.destroy(); cockpitRenderer = null; map?.resume();
@@ -256,6 +288,13 @@ function centerDeviceTilt() {
 }
 function updateCockpit() {
   if (!cockpitRenderer || !selected) return;
+  if (!selectedRunway && arrivalAirport) {
+    selectedRunway = suggestedRunway(selected, arrivalAirport, runwayEnds);
+    runwayEstimated = Boolean(selectedRunway);
+    const runwaySelect = document.querySelector('#arrival-runway');
+    if (runwaySelect) runwaySelect.value = selectedRunway?.runway || '';
+    document.querySelector('label[for="arrival-runway"]').textContent = runwayEstimated ? strings[language].estimatedRunway : strings[language].ilsRunway;
+  }
   cockpitRenderer.update(selected);
   renderCockpitHud(selected);
 }
