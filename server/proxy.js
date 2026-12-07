@@ -57,7 +57,15 @@ async function routeResponse(callsign) {
   if (!upstream.ok) throw new Error(`ADSBdb returned ${upstream.status}`);
   const route = (await upstream.json())?.response?.flightroute;
   const destination = route?.destination?.icao_code;
-  const body = JSON.stringify({ destination: /^[A-Z]{4}$/.test(destination) ? destination : null });
+  const originCode = route?.origin?.icao_code;
+  const originCountry = route?.origin?.country_name;
+  const body = JSON.stringify({
+    destination: /^[A-Z]{4}$/.test(destination) ? destination : null,
+    origin: /^[A-Z]{4}$/.test(originCode) ? {
+      icao: originCode,
+      country: typeof originCountry === 'string' ? originCountry.slice(0, 80) : null
+    } : null
+  });
   routeCaches.set(callsign, { body, savedAt: Date.now() });
   return body;
 }
